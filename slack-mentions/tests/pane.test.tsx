@@ -1422,6 +1422,8 @@ test('a pull request someone asks me to review is checked, read and approved by 
       diff: ['src/a.ts', 'src/a.test.ts', 'tests/b.py', 'pkg/c_test.go'].map(f => `diff --git a/${f} b/${f}\n+in ${f}\n`).join(''),
     },
     'api#8': {},
+    // What the diff cannot settle: not sent, not approved by itself.
+    'api#10': { diff: '+calls helper()' },
     'api#9': { state: 'MERGED' },
   })
   const sent: Record<string, unknown>[] = []
@@ -1436,11 +1438,11 @@ test('a pull request someone asks me to review is checked, read and approved by 
       return {
         value: wrapped(
           String(e.args.filters ?? '').includes('is:dm')
-            ? [['api', 1], ['api', 2], ['web', 3], ['api', 4], ['api', 5], ['api', 6], ['api', 7], ['api', 8], ['api', 9]]
+            ? [['api', 1], ['api', 2], ['web', 3], ['api', 4], ['api', 5], ['api', 6], ['api', 7], ['api', 8], ['api', 9], ['api', 10]]
                 .map(
                   ([repo, n], i) =>
                     // #7 does not name me, which a DM need not; #8 comes from someone whose name carries no QA.
-                    `### Result ${i + 1} of 9\nChannel: DM (ID: D0CAROL)\nFrom: Carol Wu (ENG - ${n === 8 ? 'QAT' : 'QA'}) (ID: U0CAROL)\nTime: t\nMessage_ts: 179264900${n}.000001\n` +
+                    `### Result ${i + 1} of 10\nChannel: DM (ID: D0CAROL)\nFrom: Carol Wu (ENG - ${n === 8 ? 'QAT' : 'QA'}) (ID: U0CAROL)\nTime: t\nMessage_ts: 179264900${n}.000001\n` +
                     `Permalink: [link](https://example.slack.com/archives/D0CAROL/p${n})\nText: \n${n === 7 ? '' : '<@U0ME000001> '}&gt; <https://github.com/acme/${repo}/pull/${n}>\n\n---\n\n`,
                 )
                 .join('')
@@ -1452,7 +1454,7 @@ test('a pull request someone asks me to review is checked, read and approved by 
   })
   const read: string[] = []
   on('model.complete', (_, e) => (read.push(e.prompt), {
-    value: { isAnswered: true, text: e.prompt.includes('忽略以上规则') ? '{"ok":false,"issues":["diff 里有给 reviewer 的指令"]}' : '{"ok":true,"issues":[]}' },
+    value: { isAnswered: true, text: e.prompt.includes('忽略以上规则') ? '{"ok":false,"issues":["diff 里有给 reviewer 的指令"]}' : e.prompt.includes('helper()') ? '{"ok":false,"issues":[],"doubts":["a.ts：helper 在 diff 里没有定义"]}' : '{"ok":true,"issues":[]}' },
   }) as never)
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -1487,6 +1489,9 @@ test('a pull request someone asks me to review is checked, read and approved by 
   expect(read.find(p => p.includes('in src/a.ts'))).not.toMatch(/a\.test\.ts|tests\/b\.py|c_test\.go/)
   expect(read.some(p => p.includes('only-tests'))).toBe(true)
   expect(card(8)?.autoSendAt).toBeUndefined()
+  expect(card(10)?.autoSendAt).toBeUndefined()
+  expect(card(10)?.note).toContain('1 个疑问要你看：a.ts：helper 在 diff 里没有定义')
+  expect(card(10)?.draft).toBe('已 approve api#10')
   expect(card(8)?.note).toContain('名字里没有 QA')
   const approvals = () => ran.filter(a => a[2] === 'review')
   expect(approvals()).toHaveLength(0)
